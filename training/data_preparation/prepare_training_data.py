@@ -248,16 +248,27 @@ class TrainingDataPreparator:
 
 def main():
     """Prepare all training data"""
+    import argparse
+    from pathlib import Path as _Path
+
+    repo_root = _Path(__file__).resolve().parents[2]
+    parser = argparse.ArgumentParser(description="Prepare chip design training data")
+    parser.add_argument("--docs-dir", default=str(repo_root / "data" / "knowledge_base"))
+    parser.add_argument("--verilog-dir", default=str(repo_root / "data" / "training" / "verilog_repos"))
+    parser.add_argument("--output", default=str(repo_root / "data" / "training" / "chip_design_training.jsonl"))
+    parser.add_argument("--synthetic-count", type=int, default=1000)
+    args = parser.parse_args()
+
     logger.info("="*60)
     logger.info("Chip Design Training Data Preparation")
     logger.info("="*60)
 
-    preparator = TrainingDataPreparator()
+    preparator = TrainingDataPreparator(output_file=args.output)
 
     # Process all sources
-    preparator.process_documentation()
-    preparator.process_verilog_code()
-    preparator.generate_synthetic_qa()
+    preparator.process_documentation(docs_dir=args.docs_dir)
+    preparator.process_verilog_code(repos_dir=args.verilog_dir)
+    preparator.generate_synthetic_qa(count=args.synthetic_count)
 
     # Save
     preparator.save_training_data()

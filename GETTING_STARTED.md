@@ -57,7 +57,7 @@ cda-agent/
 
 ### ✅ Already Installed
 - **Ollama** (v0.12.3) with **Llama3:70b** (39GB model)
-- **DREAMPlace** at `/home/quantumc1/DREAMPlace`
+- **DREAMPlace** (optional; set `tools.dreamplace_path` in config)
 - **NVIDIA RTX 5090** (32GB VRAM) with driver 580.65.06
 - Python 3
 
@@ -65,7 +65,7 @@ cda-agent/
 
 1. **Python Virtual Environment** (recommended for Ubuntu 24.04):
 ```bash
-cd ~/cda-agent
+cd cda-agent-2
 ./setup_venv.sh
 ```
 
@@ -92,22 +92,16 @@ sudo apt-get install opensta
 
 ### 1. Install Dependencies
 
-Run the setup script:
+From the repository root:
+
 ```bash
-cd ~/cda-agent
-chmod +x setup.sh
-./setup.sh
+python3 -m venv venv && source venv/bin/activate
+pip install -e ".[dev]"
 ```
 
-Or manually:
+EDA tools remain optional for the offline RL path:
+
 ```bash
-# Install pip
-sudo apt-get install python3-pip
-
-# Install Python packages
-pip3 install --user -r requirements.txt
-
-# Install EDA tools
 sudo apt-get install yosys opensta
 ```
 
@@ -126,15 +120,14 @@ ollama serve
 
 **Option A: Using the launcher script (easiest)**
 ```bash
-cd ~/cda-agent
+cd cda-agent-2
 ./run_agent.sh
 ```
 
 **Option B: Activate venv manually**
 ```bash
-cd ~/cda-agent
 source venv/bin/activate
-python3 agent.py
+python3 agent.py --offline --seed 42 --rl-optimize --episodes 3
 ```
 
 Then chat naturally:
@@ -240,7 +233,7 @@ llm:
 # Tool paths
 tools:
   yosys_binary: "yosys"
-  dreamplace_path: "/home/quantumc1/DREAMPlace"
+  dreamplace_path: ""
   tritonroute_binary: "TritonRoute"
   opensta_binary: "sta"
 
@@ -328,7 +321,7 @@ ollama list
 Update the path in `configs/default_config.yaml`:
 ```yaml
 tools:
-  dreamplace_path: "/home/quantumc1/DREAMPlace"
+  dreamplace_path: ""
 ```
 
 ### "Yosys command not found"

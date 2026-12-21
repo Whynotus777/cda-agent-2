@@ -32,15 +32,17 @@ class ChipDesignFineTuner:
 
     def __init__(
         self,
-        training_data: str = "./data/training/chip_design_training.jsonl",
+        training_data: str = "data/training/chip_design_training.jsonl",
         base_model: str = "llama3:8b",
         output_model: str = "llama3:8b-chipdesign"
     ):
-        self.training_data = Path(training_data)
+        repo_root = Path(__file__).resolve().parent.parent
+        data_path = Path(training_data)
+        self.training_data = data_path if data_path.is_absolute() else (repo_root / data_path)
         self.base_model = base_model
         self.output_model = output_model
 
-        self.modelfile_path = Path("./training/Modelfile.chipdesign")
+        self.modelfile_path = repo_root / "training" / "Modelfile.chipdesign"
 
     def check_prerequisites(self) -> bool:
         """Check if everything is ready for fine-tuning"""

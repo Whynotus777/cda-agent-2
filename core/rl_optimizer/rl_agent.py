@@ -23,6 +23,33 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def _resolve_device(requested: Optional[str]):
+    """Pick a torch device, falling back to CPU when CUDA is unavailable."""
+    if not TORCH_AVAILABLE:
+        raise RuntimeError("PyTorch is required to resolve the RL device.")
+    if requested in (None, "", "auto"):
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    requested = str(requested)
+    if requested.startswith("cuda") and not torch.cuda.is_available():
+        logger.warning("CUDA requested (%s) but not available; using CPU", requested)
+        return torch.device("cpu")
+    return torch.device(requested)
+
+
+def _make_grad_scaler(enabled: bool):
+    try:
+        return torch.amp.GradScaler("cuda", enabled=enabled)
+    except Exception:
+        return torch.cuda.amp.GradScaler(enabled=enabled)
+
+
+def _autocast(enabled: bool):
+    try:
+        return torch.amp.autocast("cuda", enabled=enabled)
+    except Exception:
+        return torch.cuda.amp.autocast(enabled=enabled)
+
+
 class QNetwork(nn.Module if TORCH_AVAILABLE else object):
     """
     Deep Q-Network for action-value estimation.
@@ -73,31 +100,39 @@ class ReplayBuffer:
     Stores (state, action, reward, next_state, done) tuples.
     """
 
-    def __init__(self, capacity: int = 10000):
+    def __init__(self, capacity: int = 10000, rng: Optional[random.Random] = None):
         """
         Initialize replay buffer.
 
         Args:
             capacity: Maximum number of transitions to store
+            rng: Optional seeded RNG used when sampling minibatches
         """
         self.buffer = deque(maxlen=capacity)
+        self.rng = rng or random.Random()
 
     def push(self, state, action, reward, next_state, done):
         """Add a transition to the buffer"""
-        self.buffer.append((state, action, reward, next_state, done))
+        self.buffer.append((
+            np.asarray(state, dtype=np.float32).copy(),
+            int(action),
+            float(reward),
+            np.asarray(next_state, dtype=np.float32).copy(),
+            float(done),
+        ))
 
     def sample(self, batch_size: int) -> Tuple:
         """Sample a batch of transitions"""
-        batch = random.sample(self.buffer, batch_size)
+        batch = self.rng.sample(list(self.buffer), batch_size)
 
         states, actions, rewards, next_states, dones = zip(*batch)
 
         return (
-            torch.FloatTensor(states),
-            torch.LongTensor(actions),
-            torch.FloatTensor(rewards),
-            torch.FloatTensor(next_states),
-            torch.FloatTensor(dones)
+            torch.as_tensor(np.asarray(states, dtype=np.float32)),
+            torch.as_tensor(np.asarray(actions, dtype=np.int64)),
+            torch.as_tensor(np.asarray(rewards, dtype=np.float32)),
+            torch.as_tensor(np.asarray(next_states, dtype=np.float32)),
+            torch.as_tensor(np.asarray(dones, dtype=np.float32)),
         )
 
     def __len__(self):
@@ -126,7 +161,10 @@ class RLAgent:
         gamma: float = 0.99,
         epsilon_start: float = 1.0,
         epsilon_end: float = 0.01,
-        epsilon_decay: int = 1000
+        epsilon_decay: int = 1000,
+        device: Optional[str] = None,
+        seed: Optional[int] = None,
+        replay_buffer_size: int = 10000,
     ):
         """
         Initialize RL agent.
@@ -150,13 +188,24 @@ class RLAgent:
         self.epsilon_start = epsilon_start
         self.epsilon_end = epsilon_end
         self.epsilon_decay = epsilon_decay
+        self.seed = seed
+        self._rng = random.Random(seed) if seed is not None else random.Random()
 
-        # Device/config
-        from utils import load_config
-        cfg = load_config().get('rl_agent', {})
-        device_str = cfg.get('device', 'cuda' if torch and torch.cuda.is_available() else 'cpu')
-        self.device = torch.device(device_str)
-        self.enable_amp = bool(cfg.get('enable_amp', True)) and (self.device.type == 'cuda')
+        if seed is not None:
+            from utils.seed import set_global_seed
+            set_global_seed(seed)
+
+        # Device/config. Missing config files must not block agent construction.
+        cfg = {}
+        try:
+            from utils import load_config
+            cfg = load_config().get('rl_agent', {}) or {}
+        except Exception as exc:
+            logger.warning("Could not load RL config (%s); using constructor defaults", exc)
+
+        requested = device or cfg.get('device', 'auto')
+        self.device = _resolve_device(requested)
+        self.enable_amp = bool(cfg.get('enable_amp', False)) and (self.device.type == 'cuda')
         self.enable_compile = bool(cfg.get('enable_torch_compile', False)) and hasattr(torch, 'compile')
 
         # Q-networks (main and target for stability)
@@ -173,10 +222,10 @@ class RLAgent:
 
         # Optimizer and AMP scaler
         self.optimizer = optim.Adam(self.q_network.parameters(), lr=learning_rate)
-        self.grad_scaler = torch.cuda.amp.GradScaler(enabled=self.enable_amp)
+        self.grad_scaler = _make_grad_scaler(self.enable_amp)
 
         # Replay buffer
-        self.replay_buffer = ReplayBuffer(capacity=10000)
+        self.replay_buffer = ReplayBuffer(capacity=replay_buffer_size, rng=self._rng)
 
         # Move to device
         self.q_network.to(self.device)
@@ -207,14 +256,21 @@ class RLAgent:
             self.steps_done += 1
 
             # Exploration: random action
-            if random.random() < self.epsilon:
-                return random.randrange(self.action_dim)
+            if self._rng.random() < self.epsilon:
+                return self._rng.randrange(self.action_dim)
 
         # Exploitation: best action according to Q-network
-        with torch.no_grad():
-            state_tensor = torch.FloatTensor(state).unsqueeze(0).to(self.device)
-            q_values = self.q_network(state_tensor)
-            return q_values.argmax().item()
+        was_training = self.q_network.training
+        self.q_network.eval()
+        try:
+            with torch.no_grad():
+                state_array = np.asarray(state, dtype=np.float32)
+                state_tensor = torch.as_tensor(state_array, dtype=torch.float32).unsqueeze(0).to(self.device)
+                q_values = self.q_network(state_tensor)
+                return int(q_values.argmax().item())
+        finally:
+            if was_training:
+                self.q_network.train()
 
     def store_transition(self, state, action, reward, next_state, done):
         """Store transition in replay buffer"""
@@ -233,6 +289,8 @@ class RLAgent:
         if len(self.replay_buffer) < batch_size:
             return None
 
+        self.q_network.train()
+
         # Sample batch
         states, actions, rewards, next_states, dones = self.replay_buffer.sample(batch_size)
 
@@ -243,7 +301,7 @@ class RLAgent:
         dones = dones.to(self.device)
 
         # Forward and loss (with AMP)
-        with torch.cuda.amp.autocast(enabled=self.enable_amp):
+        with _autocast(self.enable_amp):
             current_q_values = self.q_network(states).gather(1, actions.unsqueeze(1))
             with torch.no_grad():
                 next_q_values = self.target_network(next_states).max(1)[0]
@@ -273,6 +331,9 @@ class RLAgent:
         Args:
             path: Path to save checkpoint
         """
+        from pathlib import Path
+        checkpoint = Path(path)
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
         torch.save({
             'q_network_state_dict': self.q_network.state_dict(),
             'target_network_state_dict': self.target_network.state_dict(),
@@ -280,7 +341,7 @@ class RLAgent:
             'steps_done': self.steps_done,
             'epsilon': self.epsilon,
             'training_losses': self.training_losses
-        }, path)
+        }, checkpoint)
 
         logger.info(f"Saved checkpoint to {path}")
 
@@ -291,7 +352,10 @@ class RLAgent:
         Args:
             path: Path to checkpoint file
         """
-        checkpoint = torch.load(path, map_location=self.device)
+        try:
+            checkpoint = torch.load(path, map_location=self.device, weights_only=False)
+        except TypeError:
+            checkpoint = torch.load(path, map_location=self.device)
 
         self.q_network.load_state_dict(checkpoint['q_network_state_dict'])
         self.target_network.load_state_dict(checkpoint['target_network_state_dict'])

@@ -195,7 +195,7 @@ class DesignState:
         # Recalculate composite scores
         self._calculate_scores()
 
-        logger.info(f"Updated metrics: {self.get_metrics_summary()}")
+        logger.debug("Updated metrics: %s", self.get_metrics_summary())
 
     def _calculate_scores(self):
         """
@@ -338,27 +338,31 @@ class DesignState:
         """
         state = []
 
-        # Timing features (normalized)
-        state.append(self.metrics.timing.worst_negative_slack or 0.0)
+        def _or_zero(value: Optional[float]) -> float:
+            return 0.0 if value is None else float(value)
+
+        # Timing features (normalized). Use explicit None checks so a true 0.0
+        # slack is preserved instead of being treated as missing.
+        state.append(_or_zero(self.metrics.timing.worst_negative_slack))
         state.append(float(self.metrics.timing.setup_violations))
         state.append(float(self.metrics.timing.hold_violations))
 
         # Power features (normalized to mW)
-        state.append((self.metrics.power.total_power or 0.0) / 1000.0)
-        state.append((self.metrics.power.dynamic_power or 0.0) / 1000.0)
+        state.append(_or_zero(self.metrics.power.total_power) / 1000.0)
+        state.append(_or_zero(self.metrics.power.dynamic_power) / 1000.0)
 
         # Area features
-        state.append(self.metrics.area.utilization or 0.0)
-        state.append((self.metrics.area.total_area or 0.0) / 1e6)  # um^2 to mm^2
+        state.append(_or_zero(self.metrics.area.utilization))
+        state.append(_or_zero(self.metrics.area.total_area) / 1e6)  # um^2 to mm^2
 
         # Routing features
-        state.append((self.metrics.routing.total_wirelength or 0.0) / 1000.0)  # um to mm
+        state.append(_or_zero(self.metrics.routing.total_wirelength) / 1000.0)  # um to mm
         state.append(float(self.metrics.routing.drc_violations))
 
         # Composite scores
-        state.append(self.metrics.timing_score or 0.0)
-        state.append(self.metrics.power_score or 0.0)
-        state.append(self.metrics.area_score or 0.0)
+        state.append(_or_zero(self.metrics.timing_score))
+        state.append(_or_zero(self.metrics.power_score))
+        state.append(_or_zero(self.metrics.area_score))
 
         return state
 
