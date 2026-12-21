@@ -24,6 +24,11 @@ checkpoints/
 *.pt
 *.zip
 
+# Studio UI
+apps/studio/node_modules/
+apps/studio/dist/
+apps/studio/coverage/
+
 # Editors
 .idea/
 .vscode/

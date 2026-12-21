@@ -42,6 +42,18 @@ Public Python and CLI surfaces for the CDA RL agent. Import the package from the
 
 The report includes untrained and trained mean episode reward, reward lift, convergence episode, and mean inference / train-step latency.
 
+### Studio HTTP API
+
+Start with `python -m cda_studio.server` (port `8787`).
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/health` | Liveness and default benchmark metadata |
+| `GET` | `/api/benchmarks/default` | Verified seed-42 telemetry, PPA metrics, Pareto points, and pass trace |
+| `POST` | `/api/run` | Deterministic RL sweep. Body: `seed`, `episodes`, `eval_episodes`, `max_steps`, `weights.{area,power,delay}` |
+
+`POST /api/run` returns the episode reward curve, untrained vs trained comparison, Pareto frontier, and synthesis pass trace from the offline surrogate environment.
+
 ### `python -m pytest`
 
 Collects `tests/test_*.py`. EDA integration tests skip when Yosys is not on `PATH`.

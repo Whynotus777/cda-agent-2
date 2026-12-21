@@ -80,6 +80,34 @@ python train_rl_agent.py --offline --algorithm dqn --episodes 10 --seed 42
 python agent.py --offline --seed 42 --rl-optimize --episodes 3
 ```
 
+## RL Studio UI
+
+The Studio is a judge-ready web console over the same offline surrogate environment and seeded benchmark.
+
+```bash
+# API (port 8787)
+pip install -e ".[dev,studio]"
+python -m cda_studio.server
+
+# UI (port 5173, proxies /api to the Studio server)
+cd apps/studio
+npm install
+npm run dev
+```
+
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173). Use **Run Optimization** to launch a real deterministic RL sweep with a chosen seed, episode count, and area/power/delay weights.
+
+If the API is not running, the UI falls back to the verified seed-42 benchmark telemetry so the reward curve, Pareto frontier, and pass trace remain inspectable.
+
+Studio checks:
+
+```bash
+python -m pytest tests/test_studio_api.py
+cd apps/studio && npm test && npm run build
+```
+
+After `npm run build`, `python -m cda_studio.server` also serves the static UI at [http://127.0.0.1:8787](http://127.0.0.1:8787).
+
 From Python:
 
 ```python
@@ -143,6 +171,8 @@ training:
 | `core/rl_optimizer/` | Environment, reward, DQN, PPO |
 | `core/simulation_engine/` | EDA wrappers and mock backend |
 | `scripts/benchmark_agent.py` | Reproducible RL benchmark |
+| `cda_studio/` | Studio FastAPI wrapping the offline RL benchmark |
+| `apps/studio/` | Vite + React RL Studio UI |
 | `tests/` | Pytest suite |
 | `docs/PRODUCT_PAGE.md` | Product overview |
 | `docs/API_REFERENCE.md` | Public Python and CLI API |
@@ -154,6 +184,7 @@ training:
 - [`QUICKSTART.md`](QUICKSTART.md) — short start guide
 - [`docs/PRODUCT_PAGE.md`](docs/PRODUCT_PAGE.md) — product page
 - [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) — API reference
+- RL Studio: `GET /api/health`, `GET /api/benchmarks/default`, `POST /api/run`
 - [`SYSTEM_ARCHITECTURE.md`](SYSTEM_ARCHITECTURE.md) — RTL pipeline architecture
 
 ## License
