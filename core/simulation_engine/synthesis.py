@@ -23,15 +23,19 @@ class SynthesisEngine:
     gate-level netlist using cells from the technology library.
     """
 
-    def __init__(self, tech_library_path: Optional[str] = None):
+    def __init__(self, tech_library_path: Optional[str] = None, require_binary: bool = False):
         """
         Initialize synthesis engine.
 
         Args:
             tech_library_path: Path to technology library (.lib file)
+            require_binary: If True, raise when Yosys is missing. Defaults to
+                False so the agent can start in offline / CI environments.
         """
         self.tech_library_path = tech_library_path
         self.yosys_binary = "yosys"  # Assumes yosys is in PATH
+        self.available = False
+        self.require_binary = require_binary
 
         # Verify Yosys installation
         self._verify_yosys()
@@ -47,12 +51,17 @@ class SynthesisEngine:
                 text=True,
                 timeout=5
             )
+            self.available = result.returncode == 0
             logger.info(f"Yosys version: {result.stdout.strip()}")
-        except (subprocess.CalledProcessError, FileNotFoundError) as e:
-            logger.error(f"Yosys not found or not working: {e}")
-            raise RuntimeError(
-                "Yosys not found. Install with: sudo apt-get install yosys"
-            )
+        except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired) as e:
+            self.available = False
+            message = f"Yosys not found or not working: {e}"
+            if self.require_binary:
+                logger.error(message)
+                raise RuntimeError(
+                    "Yosys not found. Install with: sudo apt-get install yosys"
+                ) from e
+            logger.warning("%s. Synthesis calls will fail until Yosys is installed.", message)
 
     def synthesize(
         self,
@@ -74,6 +83,11 @@ class SynthesisEngine:
             Dictionary with synthesis results and statistics
         """
         logger.info(f"Starting synthesis: top={top_module}, goal={optimization_goal}")
+
+        if not self.available:
+            raise RuntimeError(
+                "Yosys is not available. Install yosys or run with --offline."
+            )
 
         # Create Yosys script
         script_path = self._create_synthesis_script(

@@ -12,8 +12,12 @@ Usage:
 import argparse
 import json
 import logging
-import torch
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import torch
 from transformers import (
     AutoTokenizer,
     AutoModelForCausalLM,
@@ -42,8 +46,8 @@ class PlacementApprenticeTrainer:
     def __init__(
         self,
         base_model: str = "gpt2",
-        corpus_path: str = "../data/training/PLACEMENT_GOLD_STANDARD.jsonl",
-        output_dir: str = "./models/placement-apprentice-v1"
+        corpus_path: str = "data/training/PLACEMENT_GOLD_STANDARD.jsonl",
+        output_dir: str = "models/placement-apprentice-v1"
     ):
         """
         Initialize trainer.
@@ -54,8 +58,11 @@ class PlacementApprenticeTrainer:
             output_dir: Where to save trained model
         """
         self.base_model = base_model
-        self.corpus_path = Path(corpus_path)
-        self.output_dir = Path(output_dir)
+        repo_root = Path(__file__).resolve().parent.parent
+        corpus = Path(corpus_path)
+        self.corpus_path = corpus if corpus.is_absolute() else (repo_root / corpus)
+        output = Path(output_dir)
+        self.output_dir = output if output.is_absolute() else (repo_root / output)
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
         logger.info(f"Initializing Placement Apprentice Trainer")
@@ -108,10 +115,13 @@ class PlacementApprenticeTrainer:
 
         logger.info(f"✓ Loaded {len(examples)} training examples")
 
+        if not examples:
+            raise ValueError(f"No valid training examples found in {self.corpus_path}")
+
         # Corpus statistics
-        avg_provenance = np.mean([e['provenance_score'] for e in examples])
-        avg_complexity = np.mean([e['complexity_score'] for e in examples])
-        avg_total = np.mean([e['total_score'] for e in examples])
+        avg_provenance = float(np.mean([e['provenance_score'] for e in examples]))
+        avg_complexity = float(np.mean([e['complexity_score'] for e in examples]))
+        avg_total = float(np.mean([e['total_score'] for e in examples]))
 
         logger.info(f"Corpus quality:")
         logger.info(f"  Avg provenance score: {avg_provenance:.1f}")
@@ -277,7 +287,7 @@ def main():
     parser.add_argument(
         '--corpus',
         type=str,
-        default="../data/training/PLACEMENT_GOLD_STANDARD.jsonl",
+        default="data/training/PLACEMENT_GOLD_STANDARD.jsonl",
         help='Path to Gold 100 JSONL corpus'
     )
     parser.add_argument(
@@ -290,7 +300,7 @@ def main():
     parser.add_argument(
         '--output-dir',
         type=str,
-        default="./models/placement-apprentice-v1",
+        default="models/placement-apprentice-v1",
         help='Output directory for trained model'
     )
     parser.add_argument(
@@ -311,8 +321,17 @@ def main():
         default=5e-5,
         help='Learning rate'
     )
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=42,
+        help='Random seed for reproducible fine-tuning'
+    )
 
     args = parser.parse_args()
+
+    from utils.seed import set_global_seed
+    set_global_seed(args.seed)
 
     # Initialize trainer
     trainer = PlacementApprenticeTrainer(

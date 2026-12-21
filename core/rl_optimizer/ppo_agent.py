@@ -10,10 +10,19 @@ from typing import Optional, Dict
 from pathlib import Path
 
 import numpy as np
-from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback, EvalCallback
-from stable_baselines3.common.vec_env import DummyVecEnv
-from stable_baselines3.common.monitor import Monitor
+
+try:
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback, EvalCallback
+    from stable_baselines3.common.monitor import Monitor
+    SB3_AVAILABLE = True
+except ImportError:  # pragma: no cover - optional extra
+    PPO = None
+    BaseCallback = object
+    CheckpointCallback = None
+    EvalCallback = None
+    Monitor = None
+    SB3_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +111,12 @@ class PPOAgent:
             tensorboard_log: Path for TensorBoard logs
             device: Device to use ('auto', 'cuda', 'cpu')
         """
+        if not SB3_AVAILABLE:
+            raise ImportError(
+                "stable-baselines3 is required for PPOAgent. "
+                "Install with: pip install 'cda-agent[rl]' or pip install stable-baselines3"
+            )
+
         self.env = env
 
         # Wrap environment for compatibility

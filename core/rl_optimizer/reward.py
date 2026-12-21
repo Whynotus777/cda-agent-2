@@ -25,15 +25,19 @@ class RewardCalculator:
             design_goals: Target goals with weights
                          e.g., {'performance': 1.0, 'power': 0.8, 'area': 0.6}
         """
-        self.design_goals = design_goals
+        self.design_goals = dict(design_goals or {})
 
-        # Normalize goal weights
-        total_weight = sum(design_goals.values())
+        # Normalize goal weights. Empty or zero-sum goals fall back to a
+        # balanced PPA weighting so callers cannot trigger ZeroDivisionError.
+        total_weight = float(sum(self.design_goals.values())) if self.design_goals else 0.0
+        if total_weight <= 0.0:
+            self.design_goals = {"performance": 0.4, "power": 0.3, "area": 0.3}
+            total_weight = 1.0
         self.normalized_goals = {
-            k: v / total_weight for k, v in design_goals.items()
+            k: v / total_weight for k, v in self.design_goals.items()
         }
 
-        logger.info(f"Initialized RewardCalculator with goals: {self.normalized_goals}")
+        logger.debug("Initialized RewardCalculator with goals: %s", self.normalized_goals)
 
     def calculate_reward(
         self,
@@ -161,10 +165,10 @@ class RewardCalculator:
                 reward -= power_delta / 20.0
 
         # Bonus for being under power budget
-        total_power = metrics.get('power', {}).get('total', 0)
+        total_power = metrics.get('power', {}).get('total')
         power_budget = 1000.0  # mW (TODO: get from design goals)
 
-        if total_power and total_power < power_budget:
+        if total_power is not None and total_power < power_budget:
             reward += 1.0
 
         return reward
@@ -184,9 +188,9 @@ class RewardCalculator:
         """
         reward = 0.0
 
-        utilization = metrics.get('area', {}).get('utilization', 0)
+        utilization = metrics.get('area', {}).get('utilization')
 
-        if utilization:
+        if utilization is not None:
             # Optimal utilization range: 0.6 - 0.8
             if 0.6 <= utilization <= 0.8:
                 reward += 2.0
@@ -202,7 +206,7 @@ class RewardCalculator:
             util_delta = delta['util_delta']
 
             # Moving toward optimal range is good
-            if utilization:
+            if utilization is not None:
                 if utilization < 0.6 and util_delta > 0:
                     reward += util_delta * 5.0
                 elif utilization > 0.8 and util_delta < 0:

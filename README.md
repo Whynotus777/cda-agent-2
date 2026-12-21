@@ -1,94 +1,160 @@
-# CDA Agent: multi-agent RTL design from a plain-language spec
+# CDA Agent: Autonomous Chip Design RL Agent
 
-A six-agent pipeline that takes a natural-language hardware spec and produces Verilog, lint fixes, timing constraints and EDA scripts, checking its own output with open-source EDA tools. The spec-to-RTL agent runs on a fine-tuned Mixtral-8x7B model.
+CDA Agent is a research prototype that combines a conversational chip-design assistant with a reinforcement-learning optimizer for power, performance, and area (PPA). The RL loop observes a 12-dimensional design state, chooses among 17 placement and optimization actions, and learns from a PPA reward. When Yosys, DREAMPlace, or a GPU are unavailable, the same APIs run against a deterministic surrogate environment so training, tests, and benchmarks stay reproducible.
 
-This is a research prototype. It handles small blocks (counters, FIFOs, SPI masters, simple FSMs), not full chips.
+The repository also contains the earlier six-agent RTL pipeline (spec-to-Verilog, lint, constraints, EDA scripts). That flow is documented in [`SYSTEM_ARCHITECTURE.md`](SYSTEM_ARCHITECTURE.md) and [`docs/history/`](docs/history/).
 
-## Pipeline
+## What it does
 
+- Initializes a chip-design session from YAML config, with optional offline mode and a global RNG seed.
+- Runs DQN policy inference over the chip-design action space.
+- Steps a Gymnasium-compatible environment and scores each action with a PPA reward.
+- Trains from the CLI with repository-relative paths and YAML configuration.
+- Ships a pytest suite, a seeded benchmark, and GitHub Actions CI.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    CLI["CLI / Python API<br/>agent.py · train_rl_agent.py"] --> Agent["CDAAgent"]
+    Agent --> Config["utils.load_config<br/>seed + logging"]
+    Agent --> WM["World model<br/>DesignState · TechLibrary"]
+    Agent --> Sim{"EDA backend"}
+    Sim -->|tools installed| Real["Yosys · DREAMPlace · OpenSTA"]
+    Sim -->|--offline or CI| Mock["MockSimulationEngine"]
+    Agent --> RL["RL optimizer"]
+    RL --> Env["ChipDesignEnv"]
+    Mock --> Surr["Surrogate PPA dynamics"]
+    Real --> Env
+    Surr --> Env
+    Env --> Reward["RewardCalculator"]
+    RL --> DQN["DQN RLAgent"]
+    DQN --> Env
+    Train["train_rl_agent.py"] --> DQN
+    Bench["scripts/benchmark_agent.py"] --> DQN
 ```
-Spec → A1 Spec-to-RTL → A2 Boilerplate → A5 Style review → A4 Lint & CDC → A3 Constraints → A6 EDA commands → RTL + SDC + scripts
-```
 
-| Agent | Job |
+| Layer | Role |
 | --- | --- |
-| A1 Spec-to-RTL | Natural language to Verilog, using the fine-tuned model |
-| A2 Boilerplate | Templates for FSMs, FIFOs (including async with Gray-code CDC), AXI4-Lite and counters |
-| A3 Constraints | SDC timing constraints, including multi-clock designs, checked with OpenSTA |
-| A4 Lint & CDC | Parses Verilator and Yosys logs and proposes fixes |
-| A5 Style review | Naming, security and best-practice rules |
-| A6 EDA commands | Yosys synthesis, OpenSTA timing and Verilator lint scripts |
-
-A testbench generator (`scripts/a7_testbench_generator.py`) writes simulation testbenches, and failed simulations (iverilog) send the design back for lint fixes or regeneration.
-
-## Results
-
-- **30 of 36 validation tests passed** across the six agents. Per-agent results are in [`docs/history/FINAL_COMPLETION_SUMMARY.md`](docs/history/FINAL_COMPLETION_SUMMARY.md).
-- **Training data is verified by simulation.** Of 1,200 generated RTL examples, the 844 that passed iverilog simulation were kept ([`docs/history/V3_VS_V4_COMPARISON.md`](docs/history/V3_VS_V4_COMPARISON.md)).
-- **Model:** Mixtral-8x7B-Instruct with a LoRA adapter, trained on 827 examples with 92 held out for validation, final training loss 0.055 ([`docs/history/A1_V4_BATTLE_TEST_SUMMARY.md`](docs/history/A1_V4_BATTLE_TEST_SUMMARY.md)).
-
-## Known limits
-
-- **Model weights are not in this repository.** The base model (about 94 GB) downloads on first use, and the adapter must be trained with the scripts in `training/` and `scripts/`.
-- **FSM generation is the weakest area.** Template testbenches passed FSMs with subtle bugs; the later notes in `docs/history/` (V5 onward) cover the fix in progress.
-- **Physical design is wired but not benchmarked.** Wrappers exist for DREAMPlace (GPU placement) and TritonRoute, with a reinforcement-learning environment for placement tuning. There is no measured power, performance or area result yet.
+| `agent.py` | Session orchestrator, offline chat stub, RL optimization loop |
+| `core/rl_optimizer/` | Environment, 17-action space, PPA reward, DQN, optional PPO |
+| `core/simulation_engine/` | Real EDA wrappers plus mock engines for CI |
+| `core/world_model/` | Design metrics and the RL observation vector |
+| `utils/` | Config loading, logging, path resolution, deterministic seeding |
+| `training/` | Corpus preparation and specialist fine-tuning scripts |
 
 ## Install
 
-Requires Python 3.12+, plus Yosys, OpenSTA and Verilator. A CUDA GPU with about 25 GB of memory is needed to run Mixtral in 4-bit.
+Python 3.10+ is required. CPU PyTorch is enough for the offline RL path.
 
 ```bash
-sudo apt-get install yosys opensta verilator iverilog
 git clone https://github.com/Whynotus777/cda-agent-2.git
 cd cda-agent-2
 python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
+pip install -e ".[dev]"
 ```
 
-## Run
+Optional extras: `pip install -e ".[rl]"` for Stable-Baselines3 PPO, `.[rag]` for retrieval, `.[viz]` for plots.
+
+Real EDA runs additionally need Yosys, and optionally OpenSTA, Verilator, and DREAMPlace:
 
 ```bash
-./launch_react_api.sh            # FastAPI backend at http://localhost:8000 (docs at /docs)
-python3 launch_rtl_system.py     # full six-agent pipeline
-./launch_mixtral_chat.sh         # chat with the fine-tuned model
+sudo apt-get install yosys opensta verilator iverilog
+```
+
+## Quickstart
+
+Verified commands for the offline RL path:
+
+```bash
+# Unit and smoke tests
+python -m pytest
+
+# Seeded benchmark: episode reward, convergence, latency
+python scripts/benchmark_agent.py --seed 42 --episodes 30 --eval-episodes 8
+
+# Short offline training run
+python train_rl_agent.py --offline --algorithm dqn --episodes 10 --seed 42
+
+# Offline agent RL optimization
+python agent.py --offline --seed 42 --rl-optimize --episodes 3
 ```
 
 From Python:
 
 ```python
-from pathlib import Path
-from api.pipeline import PipelineOrchestrator
-from api.models import DesignSpec
+from agent import CDAAgent
 
-orchestrator = PipelineOrchestrator(Path.cwd())
-spec = DesignSpec(
-    module_name="counter",
-    description="8-bit up counter with enable and synchronous reset",
-    data_width=8,
-    clock_freq=100.0,
-)
-result = orchestrator.run_pipeline(spec)
-print(result.status, result.final_rtl)
+agent = CDAAgent(offline=True, seed=42)
+summary = agent.run_rl_optimization({"episodes": 3})
+print(summary["mean_reward"], summary["metrics"]["scores"])
+```
+
+Interactive chat still expects Ollama. Start it separately, then run `python agent.py` without `--offline`.
+
+## Benchmark
+
+Measured on CPU with the offline surrogate, seed `42`, 30 training episodes, 8 greedy evaluation episodes, 24 max steps:
+
+| Metric | Value |
+| --- | --- |
+| Untrained greedy mean episode reward | 21.863 |
+| Trained greedy mean episode reward | 50.530 |
+| Reward lift | 28.667 |
+| Convergence | episode 5 (moving-average window 5) |
+| Final training moving average | 40.041 |
+| Greedy inference latency | ~0.12 ms |
+| DQN train-step latency | ~1.86 ms |
+
+Reward and convergence numbers are deterministic for this seed. Latency varies slightly by machine. Re-run `python scripts/benchmark_agent.py --seed 42 --episodes 30 --eval-episodes 8` to reproduce the reward figures.
+
+These numbers measure the surrogate PPA environment used for CI and local RL development. They are not silicon power, performance, or area results.
+
+## Tests
+
+```bash
+python -m pytest
+```
+
+The suite covers agent initialization, policy inference, environment and reward invariants, a DQN training smoke test, utilities, and CLI entrypoints. Integration tests that need Yosys are skipped automatically when the tool is missing.
+
+Last local run: **33 passed, 8 skipped**.
+
+## Configuration
+
+Edit [`configs/default_config.yaml`](configs/default_config.yaml). Paths are repository-relative. `rl_agent.device: auto` selects CUDA when it is available and CPU otherwise.
+
+```yaml
+rl_agent:
+  device: "auto"
+  seed: 42
+training:
+  seed: 42
+  offline: false
+  checkpoint_dir: "data/checkpoints/"
 ```
 
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `core/rtl_agents/` | The six agents |
-| `core/simulation_engine/` | Wrappers for Yosys, OpenSTA, DREAMPlace, TritonRoute and power analysis |
-| `core/rl_optimizer/` | Reinforcement-learning environment and agents for placement tuning |
-| `core/verification/`, `core/validation/` | Testbench generation and validation |
-| `core/rag/` | Retrieval over chip-design papers and tool documentation |
-| `api/` | FastAPI backend and pipeline orchestrator |
-| `training/`, `scripts/` | Dataset generation, verification and fine-tuning |
-| `docs/` | Architecture notes; `docs/history/` holds dated working notes |
+| `agent.py` | Main agent and CLI |
+| `train_rl_agent.py` | DQN/PPO training CLI |
+| `core/rl_optimizer/` | Environment, reward, DQN, PPO |
+| `core/simulation_engine/` | EDA wrappers and mock backend |
+| `scripts/benchmark_agent.py` | Reproducible RL benchmark |
+| `tests/` | Pytest suite |
+| `docs/PRODUCT_PAGE.md` | Product overview |
+| `docs/API_REFERENCE.md` | Public Python and CLI API |
+| `core/rtl_agents/` | Six-agent RTL pipeline |
 
-The web interface lives in [ai-chip-design-ui](https://github.com/Whynotus777/ai-chip-design-ui). See also [`GETTING_STARTED.md`](GETTING_STARTED.md) and [`SYSTEM_ARCHITECTURE.md`](SYSTEM_ARCHITECTURE.md).
+## Documentation
 
-## Built on
-
-[Yosys](https://yosyshq.net/yosys/), [OpenSTA](https://github.com/The-OpenROAD-Project/OpenSTA), [Verilator](https://www.veripool.org/verilator/), [DREAMPlace](https://github.com/limbo018/DREAMPlace) and [OpenROAD](https://theopenroadproject.org/).
+- [`GETTING_STARTED.md`](GETTING_STARTED.md) — original environment notes
+- [`QUICKSTART.md`](QUICKSTART.md) — short start guide
+- [`docs/PRODUCT_PAGE.md`](docs/PRODUCT_PAGE.md) — product page
+- [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) — API reference
+- [`SYSTEM_ARCHITECTURE.md`](SYSTEM_ARCHITECTURE.md) — RTL pipeline architecture
 
 ## License
 

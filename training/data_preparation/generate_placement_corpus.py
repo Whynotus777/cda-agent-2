@@ -269,7 +269,7 @@ def main():
     examples = generator.generate_all()
 
     # Save to placement training file
-    output_path = "data/training/phase_specific/placement_training_enhanced.jsonl"
+    output_path = Path(__file__).resolve().parents[2] / "data" / "training" / "phase_specific" / "placement_training_enhanced.jsonl"
     generator.save(output_path)
 
     print(f"\n✓ Generated {len(examples)} placement specialist training examples")

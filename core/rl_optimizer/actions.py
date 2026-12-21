@@ -7,6 +7,8 @@ Defines all possible actions the RL agent can take to optimize the design.
 from typing import Dict, List, Callable
 from enum import IntEnum
 import logging
+import tempfile
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +90,7 @@ class ActionSpace:
             Action.NO_OP: self._no_op,
         }
 
-        logger.info(f"Initialized ActionSpace with {len(self.action_map)} actions")
+        logger.debug("Initialized ActionSpace with %s actions", len(self.action_map))
 
     @staticmethod
     def get_action_count() -> int:
@@ -114,7 +116,7 @@ class ActionSpace:
                 - 'info': Additional information
         """
         action_name = self.get_action_name(action_idx)
-        logger.info(f"Executing action: {action_name}")
+        logger.debug("Executing action: %s", action_name)
 
         # Get action function
         action_func = self.action_map.get(action_idx)
@@ -153,20 +155,20 @@ class ActionSpace:
         """Calculate change in metrics"""
         delta = {}
 
-        # Timing delta
-        if before['timing']['wns'] and after['timing']['wns']:
+        # Timing delta. Explicit None checks keep a true 0.0 slack.
+        if before['timing']['wns'] is not None and after['timing']['wns'] is not None:
             delta['wns_delta'] = after['timing']['wns'] - before['timing']['wns']
 
         # Power delta
-        if before['power']['total'] and after['power']['total']:
+        if before['power']['total'] is not None and after['power']['total'] is not None:
             delta['power_delta'] = after['power']['total'] - before['power']['total']
 
         # Area delta
-        if before['area']['utilization'] and after['area']['utilization']:
+        if before['area']['utilization'] is not None and after['area']['utilization'] is not None:
             delta['util_delta'] = after['area']['utilization'] - before['area']['utilization']
 
         # Score delta
-        if before['scores']['overall'] and after['scores']['overall']:
+        if before['scores']['overall'] is not None and after['scores']['overall'] is not None:
             delta['score_delta'] = after['scores']['overall'] - before['scores']['overall']
 
         return delta
@@ -192,11 +194,11 @@ class ActionSpace:
         }
 
         try:
-            output_def = def_file.replace('.def', '_high_density.def') if def_file else '/tmp/placement_high_density.def'
+            output_def = def_file.replace('.def', '_high_density.def') if def_file else str(Path(tempfile.gettempdir()) / 'placement_high_density.def')
 
             placement_result = self.simulation_engine.placement.place(
                 netlist_file=netlist_file,
-                def_file=def_file or '/tmp/floorplan.def',
+                def_file=def_file or str(Path(tempfile.gettempdir()) / 'floorplan.def'),
                 output_def=output_def,
                 placement_params=params
             )
@@ -234,11 +236,11 @@ class ActionSpace:
         }
 
         try:
-            output_def = def_file.replace('.def', '_low_density.def') if def_file else '/tmp/placement_low_density.def'
+            output_def = def_file.replace('.def', '_low_density.def') if def_file else str(Path(tempfile.gettempdir()) / 'placement_low_density.def')
 
             placement_result = self.simulation_engine.placement.place(
                 netlist_file=netlist_file,
-                def_file=def_file or '/tmp/floorplan.def',
+                def_file=def_file or str(Path(tempfile.gettempdir()) / 'floorplan.def'),
                 output_def=output_def,
                 placement_params=params
             )
@@ -279,11 +281,11 @@ class ActionSpace:
 
         # Run placement
         try:
-            output_def = def_file.replace('.def', '_opt_wl.def') if def_file else '/tmp/placement_opt_wl.def'
+            output_def = def_file.replace('.def', '_opt_wl.def') if def_file else str(Path(tempfile.gettempdir()) / 'placement_opt_wl.def')
 
             placement_result = self.simulation_engine.placement.place(
                 netlist_file=netlist_file,
-                def_file=def_file or '/tmp/floorplan.def',
+                def_file=def_file or str(Path(tempfile.gettempdir()) / 'floorplan.def'),
                 output_def=output_def,
                 placement_params=params
             )
@@ -371,11 +373,11 @@ class ActionSpace:
 
         # Run placement
         try:
-            output_def = def_file.replace('.def', '_rerun.def') if def_file else '/tmp/placement_rerun.def'
+            output_def = def_file.replace('.def', '_rerun.def') if def_file else str(Path(tempfile.gettempdir()) / 'placement_rerun.def')
 
             placement_result = self.simulation_engine.placement.place(
                 netlist_file=netlist_file,
-                def_file=def_file or '/tmp/floorplan.def',
+                def_file=def_file or str(Path(tempfile.gettempdir()) / 'floorplan.def'),
                 output_def=output_def,
                 placement_params=params
             )

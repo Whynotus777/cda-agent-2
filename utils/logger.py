@@ -1,65 +1,70 @@
-"""
-Logging Configuration
-"""
+"""Logging configuration."""
+
+from __future__ import annotations
 
 import logging
 import os
 from datetime import datetime
+from typing import Any, Dict, Optional
+
+from .paths import ensure_dir, resolve_path
 
 
-def setup_logging(config: dict = None):
+def setup_logging(config: Optional[Dict[str, Any]] = None) -> logging.Logger:
     """
     Set up logging configuration.
 
     Args:
         config: Configuration dictionary with logging settings
+
+    Returns:
+        The configured root logger.
     """
     if config is None:
         config = {
-            'level': 'INFO',
-            'log_dir': './logs/',
-            'log_to_file': True,
-            'log_to_console': True
+            "level": "INFO",
+            "log_dir": "logs/",
+            "log_to_file": True,
+            "log_to_console": True,
         }
 
-    # Create log directory if it doesn't exist
-    log_dir = config.get('log_dir', './logs/')
-    os.makedirs(log_dir, exist_ok=True)
-
-    # Get log level
-    level_str = config.get('level', 'INFO').upper()
+    log_dir = resolve_path(config.get("log_dir", "logs/")) or resolve_path("logs/")
+    level_str = str(config.get("level", "INFO")).upper()
     level = getattr(logging, level_str, logging.INFO)
 
-    # Configure root logger
     logger = logging.getLogger()
     logger.setLevel(level)
 
-    # Clear existing handlers
-    logger.handlers = []
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        try:
+            handler.close()
+        except Exception:
+            pass
 
-    # Formatter
     formatter = logging.Formatter(
-        '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
+        "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    # Console handler
-    if config.get('log_to_console', True):
+    if config.get("log_to_console", True):
         console_handler = logging.StreamHandler()
         console_handler.setLevel(level)
         console_handler.setFormatter(formatter)
         logger.addHandler(console_handler)
 
-    # File handler
-    if config.get('log_to_file', True):
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        log_file = os.path.join(log_dir, f'cda_agent_{timestamp}.log')
+    if config.get("log_to_file", True) and log_dir is not None:
+        try:
+            ensure_dir(log_dir)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            log_file = os.path.join(str(log_dir), f"cda_agent_{timestamp}.log")
+            file_handler = logging.FileHandler(log_file)
+            file_handler.setLevel(level)
+            file_handler.setFormatter(formatter)
+            logger.addHandler(file_handler)
+            logger.info("Logging to file: %s", log_file)
+        except OSError as exc:
+            logger.warning("Could not create log file in %s: %s", log_dir, exc)
 
-        file_handler = logging.FileHandler(log_file)
-        file_handler.setLevel(level)
-        file_handler.setFormatter(formatter)
-        logger.addHandler(file_handler)
-
-        logger.info(f"Logging to file: {log_file}")
-
-    logger.info(f"Logging initialized at level: {level_str}")
+    logger.info("Logging initialized at level: %s", level_str)
+    return logger

@@ -5,16 +5,26 @@ Defines the RL environment for chip design optimization.
 Implements standard gym-like interface.
 """
 
-import numpy as np
+import copy
 from typing import Dict, Tuple, Optional
 import logging
-import gymnasium as gym
-from gymnasium import spaces
+
+import numpy as np
+
+try:
+    import gymnasium as gym
+    from gymnasium import spaces
+except ImportError:  # pragma: no cover - exercised only without gymnasium
+    gym = None
+    spaces = None
 
 logger = logging.getLogger(__name__)
 
 
-class ChipDesignEnv(gym.Env):
+_EnvBase = gym.Env if gym is not None else object
+
+
+class ChipDesignEnv(_EnvBase):
     """
     RL Environment for chip design optimization.
 
@@ -28,7 +38,9 @@ class ChipDesignEnv(gym.Env):
         design_state,
         simulation_engine,
         world_model,
-        design_goals: Dict[str, float]
+        design_goals: Dict[str, float],
+        max_steps: int = 50,
+        seed: Optional[int] = None,
     ):
         """
         Initialize chip design environment.
@@ -39,16 +51,26 @@ class ChipDesignEnv(gym.Env):
             world_model: World model with tech libraries and rules
             design_goals: Target goals (e.g., {'power': 0.8, 'performance': 1.0})
         """
-        super().__init__()
+        if gym is not None:
+            super().__init__()
 
         self.design_state = design_state
         self.simulation_engine = simulation_engine
         self.world_model = world_model
-        self.design_goals = design_goals
+        self.design_goals = design_goals or {}
+        self.use_surrogate = bool(getattr(simulation_engine, "is_mock", False))
 
         # Environment configuration
-        self.max_steps = 50  # Maximum optimization iterations
+        self.max_steps = int(max_steps)  # Maximum optimization iterations
         self.current_step = 0
+        self._seed = seed
+        self._rng = np.random.default_rng(seed)
+
+        # Snapshot so reset() restores a reproducible starting design.
+        self._initial_metrics = copy.deepcopy(design_state.metrics)
+        self._initial_stage = design_state.stage
+        self._initial_netlist = design_state.netlist_file
+        self._initial_def = design_state.def_file
 
         # Track history
         self.history = []
@@ -56,20 +78,28 @@ class ChipDesignEnv(gym.Env):
         # Define action and observation space for Gym compatibility
         from .actions import ActionSpace
         self.num_actions = ActionSpace.get_action_count()
-        self.action_space = spaces.Discrete(self.num_actions)
-
-        # Observation space: normalized design metrics
-        # [timing_score, power_score, area_score, routing_score, stage_progress,
-        #  wns, tns, power_total, area_util, wirelength, overflow, density]
         state_dim = len(design_state.get_state_vector())
-        self.observation_space = spaces.Box(
-            low=-np.inf,
-            high=np.inf,
-            shape=(state_dim,),
-            dtype=np.float32
-        )
+        if spaces is not None:
+            self.action_space = spaces.Discrete(self.num_actions)
+            # Observation space: normalized design metrics
+            # [wns, setup_viol, hold_viol, power_total, power_dyn, util,
+            #  area, wirelength, drc, timing_score, power_score, area_score]
+            self.observation_space = spaces.Box(
+                low=-np.inf,
+                high=np.inf,
+                shape=(state_dim,),
+                dtype=np.float32
+            )
+        else:
+            self.action_space = None
+            self.observation_space = None
 
-        logger.info(f"Initialized ChipDesignEnv with {self.num_actions} actions and state_dim={state_dim}")
+        logger.info(
+            "Initialized ChipDesignEnv with %s actions and state_dim=%s (surrogate=%s)",
+            self.num_actions,
+            state_dim,
+            self.use_surrogate,
+        )
 
     def reset(self, seed: Optional[int] = None, options: Optional[Dict] = None) -> Tuple[np.ndarray, Dict]:
         """
@@ -82,10 +112,18 @@ class ChipDesignEnv(gym.Env):
         Returns:
             (initial_state, info)
         """
-        super().reset(seed=seed)
+        if gym is not None:
+            super().reset(seed=seed)
+        if seed is not None:
+            self._seed = seed
+            self._rng = np.random.default_rng(seed)
 
         self.current_step = 0
         self.history = []
+        self.design_state.metrics = copy.deepcopy(self._initial_metrics)
+        self.design_state.stage = self._initial_stage
+        self.design_state.netlist_file = self._initial_netlist
+        self.design_state.def_file = self._initial_def
 
         # Get initial state vector
         state = self.design_state.get_state_vector()
@@ -94,7 +132,7 @@ class ChipDesignEnv(gym.Env):
             'initial_metrics': self.design_state.get_metrics_summary()
         }
 
-        logger.info("Environment reset")
+        logger.debug("Environment reset")
         return np.array(state, dtype=np.float32), info
 
     def step(self, action: int) -> Tuple[np.ndarray, float, bool, bool, Dict]:
@@ -109,8 +147,22 @@ class ChipDesignEnv(gym.Env):
         """
         self.current_step += 1
 
+        action = int(action)
+        if action < 0 or action >= self.num_actions:
+            raise ValueError(f"Action {action} is outside [0, {self.num_actions})")
+
+        metrics_before = self.design_state.get_metrics_summary()
+
         # Execute action
         action_result = self._execute_action(action)
+
+        if self.use_surrogate:
+            from .surrogate import apply_surrogate_action
+            apply_surrogate_action(self.design_state, action, rng=self._rng)
+            action_result = dict(action_result or {})
+            action_result["success"] = True
+            metrics_after = self.design_state.get_metrics_summary()
+            action_result["metrics_delta"] = _metrics_delta(metrics_before, metrics_after)
 
         # Get new state
         next_state = self.design_state.get_state_vector()
@@ -134,7 +186,7 @@ class ChipDesignEnv(gym.Env):
             'step': self.current_step,
             'action': action,
             'reward': reward,
-            'state': next_state.copy(),
+            'state': list(next_state),
             'metrics': info['metrics'].copy()
         })
 
@@ -274,7 +326,11 @@ class ChipDesignEnv(gym.Env):
             return {}
 
         rewards = [h['reward'] for h in self.history]
-        scores = [h['metrics']['scores']['overall'] for h in self.history]
+        scores = [
+            h['metrics']['scores']['overall']
+            for h in self.history
+            if h['metrics']['scores']['overall'] is not None
+        ]
 
         return {
             'total_steps': self.current_step,
@@ -298,7 +354,7 @@ class ChipDesignEnv(gym.Env):
 
         best_step = max(
             self.history,
-            key=lambda h: h['metrics']['scores']['overall']
+            key=lambda h: h['metrics']['scores']['overall'] or float('-inf')
         )
 
         return {
@@ -330,7 +386,7 @@ class MultiObjectiveEnv(ChipDesignEnv):
         Returns:
             (next_state, reward_vector, done, info)
         """
-        state, scalar_reward, done, info = super().step(action)
+        state, scalar_reward, terminated, truncated, info = super().step(action)
 
         # Decompose reward into components
         reward_vector = self._get_reward_vector()
@@ -338,7 +394,9 @@ class MultiObjectiveEnv(ChipDesignEnv):
         # Update Pareto front
         self._update_pareto_front(reward_vector, state)
 
-        return state, reward_vector, done, info
+        info = dict(info)
+        info["scalar_reward"] = scalar_reward
+        return state, reward_vector, terminated, truncated, info
 
     def _get_reward_vector(self) -> np.ndarray:
         """Get reward as vector [timing, power, area]"""
@@ -368,4 +426,18 @@ class MultiObjectiveEnv(ChipDesignEnv):
             ]
 
             # Add this solution
-            self.pareto_front.append((reward.copy(), state.copy()))
+            self.pareto_front.append((reward.copy(), np.array(state, copy=True)))
+
+
+def _metrics_delta(before: Dict, after: Dict) -> Dict:
+    """Compute numeric metric deltas, preserving true zeros."""
+    delta = {}
+    if before["timing"]["wns"] is not None and after["timing"]["wns"] is not None:
+        delta["wns_delta"] = after["timing"]["wns"] - before["timing"]["wns"]
+    if before["power"]["total"] is not None and after["power"]["total"] is not None:
+        delta["power_delta"] = after["power"]["total"] - before["power"]["total"]
+    if before["area"]["utilization"] is not None and after["area"]["utilization"] is not None:
+        delta["util_delta"] = after["area"]["utilization"] - before["area"]["utilization"]
+    if before["scores"]["overall"] is not None and after["scores"]["overall"] is not None:
+        delta["score_delta"] = after["scores"]["overall"] - before["scores"]["overall"]
+    return delta

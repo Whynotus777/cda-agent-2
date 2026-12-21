@@ -13,12 +13,12 @@ llm:
 # Technology Configuration
 technology:
   default_process_node: "7nm"
-  tech_library_path: "/home/quantumc1/cda-agent/data/tech_libs/"
+  tech_library_path: "data/tech_libs/"
 
 # Tool Paths
 tools:
   yosys_binary: "yosys"
-  dreamplace_path: "/home/quantumc1/DREAMPlace"
+  dreamplace_path: ""
   tritonroute_binary: "TritonRoute"
   opensta_binary: "sta"
 
@@ -34,16 +34,19 @@ rl_agent:
   replay_buffer_size: 10000
   batch_size: 64
   target_network_update_freq: 100
-  device: "cuda:0"
-  enable_amp: true
+  device: "auto"
+  enable_amp: false
   enable_torch_compile: false
+  seed: 42
 
 # Training Configuration
 training:
   max_episodes: 500
   max_steps_per_episode: 50
   save_checkpoint_every: 10
-  checkpoint_dir: "./data/checkpoints/"
+  checkpoint_dir: "data/checkpoints/"
+  seed: 42
+  offline: true
 
 # Design Goals (default)
 design_goals:
