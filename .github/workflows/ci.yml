@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, "cursor/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "cursor/**"]
 
 jobs:
   test:
@@ -35,3 +35,23 @@ jobs:
 
       - name: Run reproducible RL benchmark
         run: python scripts/benchmark_agent.py --seed 42 --episodes 20 --eval-episodes 5 --output benchmark_results.json
+
+  studio-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/studio/package-lock.json
+
+      - name: Install, test, and build Studio UI
+        working-directory: apps/studio
+        run: |
+          npm ci
+          npm test
+          npm run build

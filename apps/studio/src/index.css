@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --paper: #f6f3ec;
+  --paper-2: #efeae0;
+  --ink: #1c1915;
+  --muted: #6d675c;
+  --line: #ddd4c4;
+  --card: #fffcf7;
+  --accent: #c45c26;
+  --accent-ink: #fffaf4;
+  --good: #1f6f5b;
+  --trace: #171511;
+  --trace-ink: #ece6d8;
+  --trace-muted: #b3aa98;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Times New Roman", serif;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(1200px 500px at 10% -10%, #fffdf8 0%, transparent 55%),
+    var(--paper);
+  color: var(--ink);
+}
+
+button,
+input,
+select {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+.studio-sans {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+.studio-mono {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
